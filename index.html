@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>アクセシビリティ ビューポート テスター</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    .viewport-frame-wrap {
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+    .viewport-frame-wrap iframe {
+      border: none;
+      transform-origin: top left;
+      display: block;
+    }
+    .filter-normal { filter: none; }
+    .filter-grayscale { filter: grayscale(1); }
+    .filter-deuteranopia { filter: hue-rotate(90deg) saturate(0.6); }
+    .filter-protanopia { filter: hue-rotate(-30deg) saturate(0.5) brightness(0.9); }
+    .filter-tritanopia { filter: hue-rotate(200deg) saturate(0.7); }
+    .filter-lowvision { filter: blur(1.5px) contrast(1.5); }
+  </style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen flex flex-col">
+
+  <!-- Header -->
+  <header class="bg-gray-900 border-b border-gray-700 px-4 py-3 flex flex-wrap gap-3 items-center">
+    <h1 class="text-lg font-bold text-cyan-400 mr-2">🔍 A11y Viewport Tester</h1>
+
+    <!-- URL Input -->
+    <div class="flex gap-2 flex-1 min-w-64">
+      <label for="urlInput" class="sr-only">プレビューするURL</label>
+      <input id="urlInput" type="url" placeholder="https://example.com"
+        class="flex-1 px-3 py-1.5 rounded bg-gray-800 border border-gray-600 text-sm focus:outline-none focus:border-cyan-400 text-white placeholder-gray-500"
+        aria-label="プレビューするURLを入力"
+        value="https://example.com">
+      <button onclick="loadURL()"
+        class="px-4 py-1.5 bg-cyan-500 hover:bg-cyan-400 text-gray-900 font-bold rounded text-sm transition focus:outline-none focus:ring-2 focus:ring-cyan-300"
+        aria-label="URLをiframeで読み込む">
+        読み込み
+      </button>
+    </div>
+
+    <!-- Viewport toggles -->
+    <div class="flex gap-1 flex-wrap" role="group" aria-label="ビューポートサイズ選択">
+      <span class="text-xs text-gray-400 self-center mr-1">幅:</span>
+      <label class="flex items-center gap-1 text-xs cursor-pointer">
+        <input type="checkbox" value="320" checked onchange="toggleViewport(this)" class="accent-cyan-400" aria-label="320px幅を表示"> 320px
+      </label>
+      <label class="flex items-center gap-1 text-xs cursor-pointer">
+        <input type="checkbox" value="375" checked onchange="toggleViewport(this)" class="accent-cyan-400" aria-label="375px幅を表示"> 375px
+      </label>
+      <label class="flex items-center gap-1 text-xs cursor-pointer">
+        <input type="checkbox" value="768" checked onchange="toggleViewport(this)" class="accent-cyan-400" aria-label="768px幅を表示"> 768px
+      </label>
+      <label class="flex items-center gap-1 text-xs cursor-pointer">
+        <input type="checkbox" value="1024" onchange="toggleViewport(this)" class="accent-cyan-400" aria-label="1024px幅を表示"> 1024px
+      </label>
+      <label class="flex items-center gap-1 text-xs cursor-pointer">
+        <input type="checkbox" value="1440" onchange="toggleViewport(this)" class="accent-cyan-400" aria-label="1440px幅を表示"> 1440px
+      </label>
+    </div>
+
+    <!-- Font size -->
+    <div class="flex items-center gap-2">
+      <span class="text-xs text-gray-400">文字:</span>
+      <button onclick="changeFontScale(-1)"
+        class="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+        aria-label="フォントサイズを縮小">A-</button>
+      <span id="fontScaleLabel" class="text-xs w-8 text-center">100%</span>
+      <button onclick="changeFontScale(1)"
+        class="px-2 py-1 bg-gray-700 hover:bg-gray-600 rounded text-sm focus:outline-none focus:ring-2 focus:ring-gray-400"
+        aria-label="フォントサイズを拡大">A+</button>
+    </div>
+
+    <!-- Color vision filter -->
+    <div class="flex items-center gap-2">
+      <span class="text-xs text-gray-400">色覚:</span>
+      <select id="filterSelect" onchange="applyFilter()"
+        class="px-2 py-1 bg-gray-800 border border-gray-600 rounded text-xs focus:outline-none focus:border-cyan-400"
+        aria-label="色覚シミュレーションフィルターを選択">
+        <option value="normal">通常</option>
+        <option value="grayscale">グレースケール</option>
+        <option value="deuteranopia">緑色盲（2型）</option>
+        <option value="protanopia">赤色盲（1型）</option>
+        <option value="tritanopia">青黄色盲（3型）</option>
+        <option value="lowvision">弱視（ぼかし）</option>
+      </select>
+    </div>
+  </header>
+
+  <!-- Viewport panels container -->
+  <main id="panelsContainer" class="flex gap-4 p-4 overflow-x-auto flex-1" aria-label="ビューポートプレビューエリア">
+    <!-- panels rendered by JS -->
+  </main>
+
+  <!-- Info bar -->
+  <footer class="bg-gray-900 border-t border-gray-700 px-4 py-2 text-xs text-gray-500 flex gap-4 flex-wrap">
+    <span>⚠ 外部サイトはX-Frame-Options等でブロックされる場合があります。</span>
+    <span>色覚シミュレーションはCSS filterによる近似値です。</span>
+  </footer>
+
+  <script>
+    const VIEWPORTS = [320, 375, 768, 1024, 1440];
+    const PANEL_HEIGHT = 600;
+    let activeViewports = [320, 375, 768];
+    let currentURL = 'https://example.com';
+    let fontScale = 100;
+    let currentFilter = 'normal';
+
+    function createPanel(width) {
+      const wrap = document.createElement('div');
+      wrap.className = 'viewport-frame-wrap bg-gray-900 border border-gray-700 rounded-lg flex flex-col';
+      wrap.id = `panel-${width}`;
+      wrap.style.width = width + 'px';
+
+      // Label
+      const label = document.createElement('div');
+      label.className = 'text-xs text-center py-1 text-cyan-300 border-b border-gray-700 font-mono';
+      label.textContent = `${width}px`;
+
+      // Scale wrapper
+      const scaleWrap = document.createElement('div');
+      scaleWrap.style.height = PANEL_HEIGHT + 'px';
+      scaleWrap.style.overflow = 'hidden';
+      scaleWrap.style.position = 'relative';
+
+      const iframe = document.createElement('iframe');
+      iframe.id = `iframe-${width}`;
+      iframe.src = currentURL;
+      iframe.width = width;
+      iframe.height = PANEL_HEIGHT;
+      iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
+      iframe.setAttribute('aria-label', `${width}px ビューポートプレビュー`);
+      iframe.setAttribute('title', `${width}px ビューポートプレビュー`);
+      iframe.setAttribute('loading', 'lazy');
+
+      applyIframeFilter(iframe);
+      applyIframeFontScale(iframe, width);
+
+      scaleWrap.appendChild(iframe);
+      wrap.appendChild(label);
+      wrap.appendChild(scaleWrap);
+
+      return wrap;
+    }
+
+    function renderPanels() {
+      const container = document.getElementById('panelsContainer');
+      container.innerHTML = '';
+      if (activeViewports.length === 0) {
+        container.innerHTML = '<div class="text-gray-500 text-sm self-center mx-auto">ビューポートを1つ以上選択してください</div>';
+        return;
+      }
+      activeViewports.sort((a, b) => a - b).forEach(w => {
+        container.appendChild(createPanel(w));
+      });
+    }
+
+    function loadURL() {
+      const input = document.getElementById('urlInput').value.trim();
+      if (!input) return;
+      let url = input;
+      if (!url.startsWith('http://') && !url.startsWith('https://')) {
+        url = 'https://' + url;
+      }
+      currentURL = url;
+      document.querySelectorAll('iframe[id^="iframe-"]').forEach(f => {
+        f.src = currentURL;
+      });
+    }
+
+    function toggleViewport(checkbox) {
+      const w = parseInt(checkbox.value);
+      if (checkbox.checked) {
+        if (!activeViewports.includes(w)) activeViewports.push(w);
+      } else {
+        activeViewports = activeViewports.filter(v => v !== w);
+      }
+      renderPanels();
+    }
+
+    function changeFontScale(dir) {
+      fontScale = Math.max(50, Math.min(200, fontScale + dir * 25));
+      document.getElementById('fontScaleLabel').textContent = fontScale + '%';
+      document.querySelectorAll('iframe[id^="iframe-"]').forEach(iframe => {
+        const width = parseInt(iframe.id.replace('iframe-', ''));
+        applyIframeFontScale(iframe, width);
+      });
+    }
+
+    function applyIframeFontScale(iframe, width) {
+      // CSS injection via srcdoc is blocked by sandbox; we use transform scale instead
+      // Scale the iframe content by injecting style after load (best-effort)
+      iframe.onload = function() {
+        try {
+          const doc = iframe.contentDocument || iframe.contentWindow.document;
+          let style = doc.getElementById('a11y-tester-font-style');
+          if (!style) {
+            style = doc.createElement('style');
+            style.id = 'a11y-tester-font-style';
+            doc.head.appendChild(style);
+          }
+          style.textContent = `html { font-size: ${fontScale}% !important; }`;
+        } catch(e) {
+          // Cross-origin: cannot inject
+        }
+      };
+    }
+
+    function applyFilter() {
+      currentFilter = document.getElementById('filterSelect').value;
+      document.querySelectorAll('iframe[id^="iframe-"]').forEach(applyIframeFilter);
+    }
+
+    function applyIframeFilter(iframe) {
+      const filterMap = {
+        normal: 'none',
+        grayscale: 'grayscale(1)',
+        deuteranopia: 'hue-rotate(90deg) saturate(0.6)',
+        protanopia: 'hue-rotate(-30deg) saturate(0.5) brightness(0.9)',
+        tritanopia: 'hue-rotate(200deg) saturate(0.7)',
+        lowvision: 'blur(1.5px) contrast(1.5)'
+      };
+      iframe.style.filter = filterMap[currentFilter] || 'none';
+    }
+
+    // Enter key on URL input
+    document.addEventListener('DOMContentLoaded', () => {
+      document.getElementById('urlInput').addEventListener('keydown', e => {
+        if (e.key === 'Enter') loadURL();
+      });
+      renderPanels();
+    });
+  </script>
+</body>
+</html>
